@@ -28,7 +28,11 @@ jobs:
         uses: android-actions/setup-android@v3
 
       - name: Install Android SDK
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        shell: bash
+        run: |
+          set -e
+          yes | sdkmanager --licenses
+          sdkmanager --sdk_root="$ANDROID_HOME" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -102,6 +106,10 @@ jobs:
                   jvmTarget = "17"
               }
           }
+
+          dependencies {
+              implementation("androidx.activity:activity-ktx:1.9.3")
+          }
           EOF
 
           cat > app/src/main/res/values/styles.xml <<'EOF'
@@ -147,7 +155,6 @@ jobs:
           cat > app/src/main/java/com/denver/freudian/MainActivity.kt <<'EOF'
           package com.denver.freudian
 
-          import android.app.Activity
           import android.content.Intent
           import android.graphics.Color
           import android.graphics.Typeface
@@ -161,8 +168,10 @@ jobs:
           import android.widget.LinearLayout
           import android.widget.TextView
           import android.widget.Toast
+          import androidx.activity.ComponentActivity
+          import androidx.activity.result.contract.ActivityResultContracts
 
-          class MainActivity : Activity() {
+          class MainActivity : ComponentActivity() {
 
               private lateinit var root: LinearLayout
               private lateinit var selectedText: TextView
@@ -173,7 +182,7 @@ jobs:
               }
 
               private val musicPicker = registerForActivityResult(
-                  android.app.ActivityResultContracts.OpenDocument()
+                  ActivityResultContracts.OpenDocument()
               ) { uri ->
                   if (uri != null) {
                       try {
@@ -189,7 +198,7 @@ jobs:
               }
 
               private val wallpaperPicker = registerForActivityResult(
-                  android.app.ActivityResultContracts.OpenDocument()
+                  ActivityResultContracts.OpenDocument()
               ) { uri ->
                   if (uri != null) {
                       try {
@@ -569,7 +578,6 @@ jobs:
               }
           }
           EOF
-
       - name: Build APK
         run: gradle --no-daemon assembleDebug
 
@@ -579,3 +587,4 @@ jobs:
           name: Freudian-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          
