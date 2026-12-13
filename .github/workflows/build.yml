@@ -577,6 +577,285 @@ jobs:
                   super.onDestroy()
               }
           }
+                          addSpace(10)
+
+                  addButton("🖼  Change Wallpaper") {
+                      wallpaperPicker.launch(arrayOf("image/*"))
+                  }
+
+                  addButton("↺  Reset Wallpaper") {
+                      prefs.edit().remove("wallpaper").apply()
+                      applyWallpaper()
+                      Toast.makeText(
+                          this,
+                          "Wallpaper reset!",
+                          Toast.LENGTH_SHORT
+                      ).show()
+                  }
+
+                  val footer = TextView(this).apply {
+                      text = "OFFLINE MUSIC PLAYER"
+                      textSize = 12f
+                      setTextColor(Color.LTGRAY)
+                      gravity = Gravity.CENTER
+                      setPadding(0, 18, 0, 0)
+                  }
+
+                  root.addView(footer)
+                  setContentView(root)
+                  applyWallpaper()
+
+                  window.statusBarColor = purple
+                  window.navigationBarColor = purple
+              }
+
+              private fun addSpace(height: Int) {
+                  root.addView(
+                      View(this),
+                      LinearLayout.LayoutParams(1, height)
+                  )
+              }
+
+              private fun addButton(label: String, action: () -> Unit) {
+                  val button = Button(this).apply {
+                      text = label
+                      textSize = 14f
+                      setTextColor(Color.rgb(30, 22, 53))
+                      isAllCaps = false
+                      background = GradientDrawable().apply {
+                          setColor(Color.rgb(125, 255, 160))
+                          cornerRadius = 28f
+                      }
+                  }
+
+                  root.addView(
+                      button,
+                      LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          56
+                      ).apply {
+                          bottomMargin = 10
+                      }
+                  )
+
+                  button.setOnClickListener { action() }
+              }
+
+              private fun defaultWallpaper(): GradientDrawable {
+                  return GradientDrawable(
+                      GradientDrawable.Orientation.TL_BR,
+                      intArrayOf(
+                          Color.rgb(32, 20, 60),
+                          Color.rgb(13, 48, 43),
+                          Color.rgb(19, 18, 35)
+                      )
+                  )
+              }
+
+              private fun applyWallpaper() {
+                  val saved = prefs.getString("wallpaper", null)
+
+                  if (saved == null) {
+                      root.background = defaultWallpaper()
+                      return
+                  }
+
+                  try {
+                      val uri = Uri.parse(saved)
+
+                      val image = if (Build.VERSION.SDK_INT >= 28) {
+                          val source =
+                              android.graphics.ImageDecoder.createSource(
+                                  contentResolver,
+                                  uri
+                              )
+
+                          android.graphics.ImageDecoder.decodeDrawable(source)
+                      } else {
+                          @Suppress("DEPRECATION")
+                          android.graphics.drawable.Drawable.createFromStream(
+                              contentResolver.openInputStream(uri),
+                              null
+                          )
+                      }
+
+                      root.background = image
+
+                  } catch (_: Exception) {
+                      prefs.edit().remove("wallpaper").apply()
+                      root.background = defaultWallpaper()
+                  }
+              }
+
+              private fun startAudioService(intent: Intent) {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      startForegroundService(intent)
+                  } else {
+                      startService(intent)
+                  }
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/denver/freudian/AudioService.kt <<'EOF'
+          package com.denver.freudian
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.app.Service
+          import android.content.Intent
+          import android.media.AudioAttributes
+          import android.media.MediaPlayer
+          import android.net.Uri
+          import android.os.Build
+          import android.os.IBinder
+
+          class AudioService : Service() {
+
+              private var player: MediaPlayer? = null
+
+              companion object {
+                  const val ACTION_PLAY = "freudian.PLAY"
+                  const val ACTION_TOGGLE = "freudian.TOGGLE"
+                  const val ACTION_STOP = "freudian.STOP"
+
+                  private const val CHANNEL_ID = "freudian_music"
+                  private const val NOTIFICATION_ID = 101
+              }
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              override fun onStartCommand(
+                  intent: Intent?,
+                  flags: Int,
+                  startId: Int
+              ): Int {
+
+                  when (intent?.action) {
+                      ACTION_PLAY -> {
+                          intent.data?.let { play(it) }
+                      }
+
+                      ACTION_TOGGLE -> {
+                          val current = player
+
+                          if (current != null) {
+                              if (current.isPlaying) {
+                                  current.pause()
+                                  showNotification("Paused")
+                              } else {
+                                  current.start()
+                                  showNotification("Playing offline music")
+                              }
+                          }
+                      }
+
+                      ACTION_STOP -> {
+                          player?.release()
+                          player = null
+                          stopForeground(true)
+                          stopSelf()
+                      }
+                  }
+
+                  return START_NOT_STICKY
+              }
+
+              private fun play(uri: Uri) {
+                  player?.release()
+                  player = null
+                  createChannel()
+
+                  startForeground(
+                      NOTIFICATION_ID,
+                      notification("Loading music...")
+                  )
+
+                  try {
+                      player = MediaPlayer().apply {
+                          setAudioAttributes(
+                              AudioAttributes.Builder()
+                                  .setUsage(AudioAttributes.USAGE_MEDIA)
+                                  .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                  .build()
+                          )
+
+                          setDataSource(this@AudioService, uri)
+
+                          setOnPreparedListener {
+                              it.start()
+                              showNotification("Playing offline music")
+                          }
+
+                          setOnCompletionListener {
+                              showNotification("Music finished")
+                          }
+
+                          setOnErrorListener { _, _, _ ->
+                              showNotification("Unable to play this file")
+                              true
+                          }
+
+                          prepareAsync()
+                      }
+
+                  } catch (_: Exception) {
+                      showNotification("Unable to open this music file")
+                  }
+              }
+
+              private fun createChannel() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      val channel = NotificationChannel(
+                          CHANNEL_ID,
+                          "Freudian Music",
+                          NotificationManager.IMPORTANCE_LOW
+                      )
+
+                      getSystemService(NotificationManager::class.java)
+                          .createNotificationChannel(channel)
+                  }
+              }
+
+              private fun notification(message: String): Notification {
+                  val openApp = PendingIntent.getActivity(
+                      this,
+                      0,
+                      Intent(this, MainActivity::class.java),
+                      PendingIntent.FLAG_UPDATE_CURRENT or
+                          PendingIntent.FLAG_IMMUTABLE
+                  )
+
+                  val builder =
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                          Notification.Builder(this, CHANNEL_ID)
+                      } else {
+                          @Suppress("DEPRECATION")
+                          Notification.Builder(this)
+                      }
+
+                  return builder
+                      .setSmallIcon(android.R.drawable.ic_media_play)
+                      .setContentTitle("Freudian")
+                      .setContentText(message)
+                      .setContentIntent(openApp)
+                      .setOngoing(message.contains("Playing"))
+                      .build()
+              }
+
+              private fun showNotification(message: String) {
+                  getSystemService(NotificationManager::class.java)
+                      .notify(NOTIFICATION_ID, notification(message))
+              }
+
+              override fun onDestroy() {
+                  player?.release()
+                  player = null
+                  super.onDestroy()
+              }
+          }
           EOF
       - name: Build APK
         run: gradle --no-daemon assembleDebug
