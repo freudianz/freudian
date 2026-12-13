@@ -1,0 +1,455 @@
+
+name: Build Freudian APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Generate Freudian Android project
+        shell: bash
+        run: |
+          mkdir -p app/src/main/java/com/denver/freudian
+          mkdir -p app/src/main/res/values
+
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "Freudian"
+          include(":app")
+          EOF
+
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          EOF
+
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.denver.freudian"
+              compileSdk = 35
+
+              defaultConfig {
+                  applicationId = "com.denver.freudian"
+                  minSdk = 23
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+          }
+          EOF
+
+          cat > app/src/main/res/values/styles.xml <<'EOF'
+          <resources>
+              <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+                  <item name="android:fontFamily">sans</item>
+                  <item name="android:statusBarColor">#17132A</item>
+                  <item name="android:navigationBarColor">#17132A</item>
+                  <item name="android:windowLightStatusBar">false</item>
+                  <item name="android:windowActionModeOverlay">true</item>
+              </style>
+          </resources>
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+              <application
+                  android:allowBackup="true"
+                  android:label="Freudian"
+                  android:theme="@style/AppTheme"
+                  android:usesCleartextTraffic="false">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".AudioService"
+                      android:exported="false"
+                      android:foregroundServiceType="mediaPlayback" />
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/denver/freudian/MainActivity.kt <<'EOF'
+          package com.denver.freudian
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.graphics.Color
+          import android.graphics.drawable.GradientDrawable
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.view.Gravity
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.TextView
+
+          class MainActivity : Activity() {
+
+              private var selectedAudio: Uri? = null
+              private lateinit var selectedText: TextView
+
+              private val picker = registerForActivityResult(
+                  android.app.ActivityResultContracts.OpenDocument()
+              ) { uri ->
+                  if (uri != null) {
+                      try {
+                          contentResolver.takePersistableUriPermission(
+                              uri,
+                              Intent.FLAG_GRANT_READ_URI_PERMISSION
+                          )
+                      } catch (_: Exception) {}
+
+                      selectedAudio = uri
+                      selectedText.text = "Music selected successfully"
+                  }
+              }
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val purple = Color.rgb(30, 22, 53)
+                  val green = Color.rgb(125, 255, 160)
+
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER
+                      setPadding(28, 35, 28, 35)
+                      background = GradientDrawable(
+                          GradientDrawable.Orientation.TL_BR,
+                          intArrayOf(
+                              Color.rgb(32, 20, 60),
+                              Color.rgb(13, 48, 43),
+                              Color.rgb(19, 18, 35)
+                          )
+                      )
+                  }
+
+                  fun text(value: String, size: Float, color: Int): TextView {
+                      return TextView(this).apply {
+                          text = value
+                          textSize = size
+                          setTextColor(color)
+                          gravity = Gravity.CENTER
+                      }
+                  }
+
+                  val title = text("FREUDIAN", 34f, green)
+                  title.setTypeface(null, android.graphics.Typeface.BOLD)
+                  root.addView(title)
+
+                  root.addView(
+                      text("YOUR MUSIC. YOUR WORLD.", 12f, Color.LTGRAY)
+                  )
+
+                  val space = { root.addView(TextView(this).apply {
+                      height = 35
+                  }) }
+                  space()
+
+                  selectedText = text("No music selected", 15f, Color.WHITE)
+                  root.addView(selectedText)
+
+                  space()
+
+                  fun makeButton(label: String, action: () -> Unit) {
+                      val button = Button(this).apply {
+                          text = label
+                          textSize = 15f
+                          setTextColor(purple)
+                          background = GradientDrawable().apply {
+                              setColor(green)
+                              cornerRadius = 28f
+                          }
+                          isAllCaps = false
+                      }
+
+                      root.addView(
+                          button,
+                          LinearLayout.LayoutParams(
+                              LinearLayout.LayoutParams.MATCH_PARENT,
+                              58
+                          ).apply {
+                              bottomMargin = 14
+                          }
+                      )
+                      button.setOnClickListener { action() }
+                  }
+
+                  makeButton("＋  Import Music") {
+                      picker.launch(arrayOf("audio/*"))
+                  }
+
+                  makeButton("▶  Play Music") {
+                      selectedAudio?.let { uri ->
+                          val intent = Intent(this, AudioService::class.java).apply {
+                              action = AudioService.ACTION_PLAY
+                              data = uri
+                          }
+                          startAudioService(intent)
+                      } ?: run {
+                          selectedText.text = "Import a music file first"
+                      }
+                  }
+
+                  makeButton("Ⅱ  Pause / Resume") {
+                      val intent = Intent(this, AudioService::class.java).apply {
+                          action = AudioService.ACTION_TOGGLE
+                      }
+                      startAudioService(intent)
+                  }
+
+                  makeButton("■  Stop Music") {
+                      val intent = Intent(this, AudioService::class.java).apply {
+                          action = AudioService.ACTION_STOP
+                      }
+                      startService(intent)
+                  }
+
+                  root.addView(
+                      text("Offline Music Player", 13f, Color.LTGRAY)
+                  )
+
+                  setContentView(root)
+                  window.statusBarColor = purple
+                  window.navigationBarColor = purple
+              }
+
+              private fun startAudioService(intent: Intent) {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      startForegroundService(intent)
+                  } else {
+                      startService(intent)
+                  }
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/denver/freudian/AudioService.kt <<'EOF'
+          package com.denver.freudian
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.app.Service
+          import android.content.Intent
+          import android.media.AudioAttributes
+          import android.media.MediaPlayer
+          import android.net.Uri
+          import android.os.Build
+          import android.os.IBinder
+
+          class AudioService : Service() {
+
+              private var player: MediaPlayer? = null
+
+              companion object {
+                  const val ACTION_PLAY = "freudian.PLAY"
+                  const val ACTION_TOGGLE = "freudian.TOGGLE"
+                  const val ACTION_STOP = "freudian.STOP"
+                  private const val CHANNEL_ID = "freudian_music"
+                  private const val NOTIFICATION_ID = 101
+              }
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              override fun onStartCommand(
+                  intent: Intent?,
+                  flags: Int,
+                  startId: Int
+              ): Int {
+
+                  when (intent?.action) {
+                      ACTION_PLAY -> {
+                          val uri = intent.data
+                          if (uri != null) play(uri)
+                      }
+
+                      ACTION_TOGGLE -> {
+                          val current = player
+                          if (current != null) {
+                              if (current.isPlaying) {
+                                  current.pause()
+                                  showNotification("Paused")
+                              } else {
+                                  current.start()
+                                  showNotification("Playing offline music")
+                              }
+                          }
+                      }
+
+                      ACTION_STOP -> {
+                          player?.release()
+                          player = null
+                          stopForeground(true)
+                          stopSelf()
+                      }
+                  }
+
+                  return START_NOT_STICKY
+              }
+
+              private fun play(uri: Uri) {
+                  player?.release()
+                  player = null
+
+                  createChannel()
+                  startForeground(
+                      NOTIFICATION_ID,
+                      notification("Loading music...")
+                  )
+
+                  try {
+                      player = MediaPlayer().apply {
+                          setAudioAttributes(
+                              AudioAttributes.Builder()
+                                  .setUsage(AudioAttributes.USAGE_MEDIA)
+                                  .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                  .build()
+                          )
+
+                          setDataSource(this@AudioService, uri)
+
+                          setOnPreparedListener {
+                              it.start()
+                              showNotification("Playing offline music")
+                          }
+
+                          setOnCompletionListener {
+                              showNotification("Music finished")
+                          }
+
+                          setOnErrorListener { _, _, _ ->
+                              showNotification("Unable to play this file")
+                              true
+                          }
+
+                          prepareAsync()
+                      }
+                  } catch (_: Exception) {
+                      showNotification("Unable to open this music file")
+                  }
+              }
+
+              private fun createChannel() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      val channel = NotificationChannel(
+                          CHANNEL_ID,
+                          "Freudian Music",
+                          NotificationManager.IMPORTANCE_LOW
+                      )
+                      getSystemService(NotificationManager::class.java)
+                          .createNotificationChannel(channel)
+                  }
+              }
+
+              private fun notification(message: String): Notification {
+                  val openApp = PendingIntent.getActivity(
+                      this,
+                      0,
+                      Intent(this, MainActivity::class.java),
+                      PendingIntent.FLAG_UPDATE_CURRENT or
+                          PendingIntent.FLAG_IMMUTABLE
+                  )
+
+                  return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      Notification.Builder(this, CHANNEL_ID)
+                  } else {
+                      @Suppress("DEPRECATION")
+                      Notification.Builder(this)
+                  }.setSmallIcon(android.R.drawable.ic_media_play)
+                      .setContentTitle("Freudian")
+                      .setContentText(message)
+                      .setContentIntent(openApp)
+                      .setOngoing(message.contains("Playing"))
+                      .build()
+              }
+
+              private fun showNotification(message: String) {
+                  val manager = getSystemService(NotificationManager::class.java)
+                  manager.notify(NOTIFICATION_ID, notification(message))
+              }
+
+              override fun onDestroy() {
+                  player?.release()
+                  player = null
+                  super.onDestroy()
+              }
+          }
+          EOF
+
+      - name: Build APK
+        run: gradle --no-daemon assembleDebug
+
+      - name: Upload Freudian APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Freudian-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
